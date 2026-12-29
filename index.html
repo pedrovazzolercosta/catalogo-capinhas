@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Catálogo de Capinhas | Tech FC</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    :root {
+      --cor-principal: #111827; /* Cor do topo e botões */
+      --cor-destaque: #16a34a;  /* Cor do botão WhatsApp */
+      --fundo: #f3f4f6;
+      --card: #ffffff;
+      --texto: #1f2937;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body { background: var(--fundo); color: var(--texto); padding-bottom: 90px; }
+    header { background: var(--cor-principal); color: #fff; padding: 18px 16px; text-align: center; position: sticky; top: 0; z-index: 10; }
+    header h1 { font-size: 1.25rem; letter-spacing: 0.5px; }
+    header p { font-size: 0.85rem; opacity: 0.8; margin-top: 2px; }
+
+    .filtros { max-width: 900px; margin: 14px auto; padding: 0 12px; display: flex; flex-wrap: wrap; gap: 8px; }
+    .filtros input, .filtros select {
+      flex: 1 1 140px; padding: 10px 12px; border: 1px solid #d1d5db; border-radius: 10px; font-size: 0.95rem; background: #fff;
+    }
+
+    .grid {
+      max-width: 900px; margin: 10px auto; padding: 0 12px;
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(155px, 1fr)); gap: 12px;
+    }
+    .card {
+      background: var(--card); border-radius: 12px; overflow: hidden;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.06); display: flex; flex-direction: column;
+    }
+    .card img { width: 100%; aspect-ratio: 1 / 1; object-fit: cover; background: #e5e7eb; }
+    .card-info { padding: 10px; display: flex; flex-direction: column; gap: 4px; flex: 1; }
+    .card-modelo { font-size: 0.78rem; color: #6b7280; font-weight: 600; text-transform: uppercase; }
+    .card-codigo { font-size: 0.95rem; font-weight: 700; }
+    .card-preco { font-size: 1rem; font-weight: 700; color: var(--cor-destaque); margin-bottom: 6px; }
+    .btn-add {
+      margin-top: auto; width: 100%; padding: 9px; border: none; border-radius: 8px;
+      background: var(--cor-principal); color: #fff; font-weight: 600; cursor: pointer; font-size: 0.88rem;
+    }
+    .btn-add.no-carrinho { background: var(--cor-destaque); }
+
+    .vazio { text-align: center; padding: 40px 20px; color: #6b7280; grid-column: 1 / -1; }
+
+    /* Botão flutuante do carrinho */
+    .carrinho-bar {
+      position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+      width: calc(100% - 24px); max-width: 500px; background: var(--cor-destaque); color: #fff;
+      padding: 14px 18px; border-radius: 14px; display: none; justify-content: space-between; align-items: center;
+      box-shadow: 0 8px 20px rgba(0,0,0,0.2); cursor: pointer; z-index: 20; font-weight: 700;
+    }
+
+    /* Modal do carrinho */
+    .modal-bg {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.55); display: none;
+      align-items: flex-end; justify-content: center; z-index: 30;
+    }
+    .modal {
+      background: #fff; width: 100%; max-width: 500px; max-height: 85vh;
+      border-radius: 18px 18px 0 0; padding: 20px; display: flex; flex-direction: column;
+    }
+    .modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+    .modal-lista { overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; }
+    .item-carrinho {
+      display: flex; align-items: center; gap: 10px; border-bottom: 1px solid #eee; padding-bottom: 8px;
+    }
+    .item-carrinho img { width: 52px; height: 52px; border-radius: 8px; object-fit: cover; }
+    .item-carrinho div { flex: 1; font-size: 0.9rem; }
+    .btn-remover { background: #fee2e2; color: #b91c1c; border: none; padding: 6px 10px; border-radius: 6px; cursor: pointer; font-weight: 600; }
+    .btn-whats {
+      width: 100%; padding: 14px; background: var(--cor-destaque); color: #fff; border: none;
+      border-radius: 10px; font-size: 1rem; font-weight: 700; cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <h1>Tech FC • Capinhas</h1>
+    <p>Escolha seu modelo e finalize pelo WhatsApp</p>
+  </header>
+
+  <div class="filtros">
+    <input type="text" id="busca" placeholder="Buscar modelo (ex: iPhone 13, A54)..." />
+    <select id="filtroMarca"><option value="">Todas as marcas</option></select>
+    <select id="filtroModelo"><option value="">Todos os modelos</option></select>
+  </div>
+
+  <main class="grid" id="vitrine">
+    <div class="vazio">Carregando capinhas...</div>
+  </main>
+
+  <div class="carrinho-bar" id="carrinhoBar" onclick="abrirModal()">
+    <span id="carrinhoQtd">0 itens</span>
+    <span>Ver Carrinho • <span id="carrinhoTotal">R$ 0,00</span></span>
+  </div>
+
+  <div class="modal-bg" id="modalBg" onclick="fecharModal(event)">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Seu Carrinho</h3>
+        <button onclick="document.getElementById('modalBg').style.display='none'" style="border:none;background:none;font-size:1.3rem;cursor:pointer;">✕</button>
+      </div>
+      <div class="modal-lista" id="modalLista"></div>
+      <div style="display:flex;justify-content:space-between;font-weight:700;font-size:1.05rem;margin-bottom:12px;">
+        <span>Total:</span>
+        <span id="modalTotal">R$ 0,00</span>
+      </div>
+      <button class="btn-whats" onclick="enviarWhatsApp()">Enviar Pedido no WhatsApp</button>
+    </div>
+  </div>
+
+  <script>
+    // === CONFIGURAÇÕES ===
+    const SUPABASE_URL = "https://zvltgvsjzivuulwuufpm.supabase.co";
+    const SUPABASE_KEY = "sb_publishable_owjjdDH0jMY4IuE9HB9JEQ_24gTSiiF";
+    const WHATSAPP_LOJA = "5515996724148"; // <--- TROQUE PELO SEU NÚMERO COM 55 + DDD
+
+    const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+    let todasCapinhas = [];
+    let carrinho = [];
+
+    async function carregar() {
+      const { data, error } = await sb.from("capinhas").select("*").order("created_at", { ascending: false });
+      if (error) {
+        document.getElementById("vitrine").innerHTML = `<div class="vazio">Erro ao carregar catálogo.</div>`;
+        return;
+      }
+      todasCapinhas = data || [];
+      popularFiltros();
+      renderizar();
+    }
+
+    function popularFiltros() {
+      const marcas = [...new Set(todasCapinhas.map(c => c.marca))].sort();
+      const selMarca = document.getElementById("filtroMarca");
+      selMarca.innerHTML = `<option value="">Todas as marcas</option>` + marcas.map(m => `<option value="${m}">${m}</option>`).join("");
+      atualizarModelos();
+    }
+
+    function atualizarModelos() {
+      const marcaSel = document.getElementById("filtroMarca").value;
+      const filtradas = marcaSel ? todasCapinhas.filter(c => c.marca === marcaSel) : todasCapinhas;
+      const modelos = [...new Set(filtradas.map(c => c.modelo))].sort();
+      const selModelo = document.getElementById("filtroModelo");
+      selModelo.innerHTML = `<option value="">Todos os modelos</option>` + modelos.map(m => `<option value="${m}">${m}</option>`).join("");
+    }
+
+    function renderizar() {
+      const busca = document.getElementById("busca").value.toLowerCase();
+      const marca = document.getElementById("filtroMarca").value;
+      const modelo = document.getElementById("filtroModelo").value;
+
+      const lista = todasCapinhas.filter(c => {
+        const matchMarca = !marca || c.marca === marca;
+        const matchModelo = !modelo || c.modelo === modelo;
+        const matchBusca = !busca || `${c.marca} ${c.modelo} ${c.codigo}`.toLowerCase().includes(busca);
+        return matchMarca && matchModelo && matchBusca;
+      });
+
+      const vitrine = document.getElementById("vitrine");
+      if (!lista.length) {
+        vitrine.innerHTML = `<div class="vazio">Nenhuma capinha encontrada para esse filtro.</div>`;
+        return;
+      }
+
+      vitrine.innerHTML = lista.map(c => {
+        const noCar = carrinho.some(i => i.id === c.id);
+        return `
+          <div class="card">
+            <img src="${c.foto_url}" alt="${c.modelo} ${c.codigo}" loading="lazy" />
+            <div class="card-info">
+              <div class="card-modelo">${c.marca} • ${c.modelo}</div>
+              <div class="card-codigo">Cód: ${c.codigo}</div>
+              <div class="card-preco">R$ ${Number(c.preco).toFixed(2).replace('.', ',')}</div>
+              <button class="btn-add ${noCar ? 'no-carrinho' : ''}" onclick="toggleCarrinho(${c.id})">
+                ${noCar ? '✓ No carrinho' : '+ Adicionar'}
+              </button>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function toggleCarrinho(id) {
+      const idx = carrinho.findIndex(i => i.id === id);
+      if (idx > -1) carrinho.splice(idx, 1);
+      else carrinho.push(todasCapinhas.find(c => c.id === id));
+      atualizarBarra();
+      renderizar();
+    }
+
+    function atualizarBarra() {
+      const bar = document.getElementById("carrinhoBar");
+      if (!carrinho.length) { bar.style.display = "none"; return; }
+      const total = carrinho.reduce((s, i) => s + Number(i.preco), 0);
+      document.getElementById("carrinhoQtd").innerText = `${carrinho.length} ${carrinho.length === 1 ? 'item' : 'itens'}`;
+      document.getElementById("carrinhoTotal").innerText = `R$ ${total.toFixed(2).replace('.', ',')}`;
+      bar.style.display = "flex";
+    }
+
+    function abrirModal() {
+      const lista = document.getElementById("modalLista");
+      lista.innerHTML = carrinho.map(i => `
+        <div class="item-carrinho">
+          <img src="${i.foto_url}" />
+          <div>
+            <strong>${i.marca} ${i.modelo}</strong><br/>
+            Cód: ${i.codigo} • R$ ${Number(i.preco).toFixed(2).replace('.', ',')}
+          </div>
+          <button class="btn-remover" onclick="removerDoModal(${i.id})">Remover</button>
+        </div>
+      `).join("");
+      const total = carrinho.reduce((s, i) => s + Number(i.preco), 0);
+      document.getElementById("modalTotal").innerText = `R$ ${total.toFixed(2).replace('.', ',')}`;
+      document.getElementById("modalBg").style.display = "flex";
+    }
+
+    function removerDoModal(id) {
+      toggleCarrinho(id);
+      if (carrinho.length) abrirModal();
+      else document.getElementById("modalBg").style.display = "none";
+    }
+
+    function fecharModal(e) {
+      if (e.target.id === "modalBg") document.getElementById("modalBg").style.display = "none";
+    }
+
+    function enviarWhatsApp() {
+      if (!carrinho.length) return;
+      let texto = "Olá! Gostaria de comprar essas capinhas do catálogo:\n\n";
+      carrinho.forEach((i, idx) => {
+        texto += `${idx + 1}. *${i.marca} ${i.modelo}* — Cód: *${i.codigo}* (R$ ${Number(i.preco).toFixed(2).replace('.', ',')})\n`;
+      });
+      const total = carrinho.reduce((s, i) => s + Number(i.preco), 0);
+      texto += `\n*Total: R$ ${total.toFixed(2).replace('.', ',')}*`;
+      window.open(`https://wa.me/${WHATSAPP_LOJA}?text=${encodeURIComponent(texto)}`, "_blank");
+    }
+
+    document.getElementById("filtroMarca").addEventListener("change", () => { atualizarModelos(); renderizar(); });
+    document.getElementById("filtroModelo").addEventListener("change", renderizar);
+    document.getElementById("busca").addEventListener("input", renderizar);
+
+    carregar();
+  </script>
+</body>
+</html>

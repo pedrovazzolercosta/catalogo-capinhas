@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Painel Admin | Capinhas</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body { background: #f3f4f6; color: #1f2937; padding: 16px; max-width: 800px; margin: 0 auto; }
+    .box { background: #fff; padding: 18px; border-radius: 12px; box-shadow: 0 2px 6px rgba(0,0,0,0.06); margin-bottom: 16px; }
+    h2 { font-size: 1.15rem; margin-bottom: 12px; }
+    input, button { width: 100%; padding: 11px; margin-bottom: 10px; border-radius: 8px; border: 1px solid #d1d5db; font-size: 0.95rem; }
+    button { background: #111827; color: #fff; border: none; font-weight: 700; cursor: pointer; }
+    button:disabled { opacity: 0.5; }
+    .row { display: flex; gap: 8px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(135px, 1fr)); gap: 10px; margin-top: 12px; }
+    .card { background: #fff; border-radius: 10px; overflow: hidden; border: 1px solid #e5e7eb; }
+    .card img { width: 100%; aspect-ratio: 1/1; object-fit: cover; }
+    .card-info { padding: 8px; font-size: 0.82rem; }
+    .btn-del { background: #dc2626; padding: 7px; font-size: 0.8rem; margin-top: 6px; margin-bottom: 0; }
+    .status { font-size: 0.88rem; color: #16a34a; font-weight: 600; margin-top: 4px; }
+  </style>
+</head>
+<body>
+
+  <!-- TELA DE LOGIN -->
+  <div class="box" id="loginBox">
+    <h2>Login do Administrador</h2>
+    <input type="email" id="email" placeholder="Seu e-mail cadastrado no Supabase" />
+    <input type="password" id="senha" placeholder="Sua senha" />
+    <button onclick="fazerLogin()">Entrar</button>
+    <div id="loginErro" style="color:#dc2626;font-size:0.85rem;"></div>
+  </div>
+
+  <!-- PAINEL PRINCIPAL -->
+  <div id="painel" style="display:none;">
+    <div class="box">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <h2 style="margin:0;">Adicionar Capinhas</h2>
+        <button onclick="sair()" style="width:auto;padding:6px 12px;margin:0;background:#6b7280;font-size:0.8rem;">Sair</button>
+      </div>
+      <div class="row">
+        <input type="text" id="marca" placeholder="Marca (ex: iPhone, Samsung)" />
+        <input type="text" id="modelo" placeholder="Modelo (ex: 13 Pro, A54)" />
+      </div>
+      <div class="row">
+        <input type="number" id="preco" placeholder="Preço (ex: 35.00)" step="0.01" />
+        <input type="text" id="prefixo" placeholder="Código inicial (ex: 01)" value="01" />
+      </div>
+      <input type="file" id="fotos" accept="image/*" multiple />
+      <button id="btnSubir" onclick="subirFotos()">Subir Fotos Selecionadas</button>
+      <div class="status" id="statusUpload"></div>
+    </div>
+
+    <div class="box">
+      <h2>Estoque Atual (<span id="totalItens">0</span>)</h2>
+      <input type="text" id="buscaAdmin" placeholder="Filtrar por modelo ou código..." oninput="renderizarAdmin()" />
+      <div class="grid" id="listaAdmin"></div>
+    </div>
+  </div>
+
+  <script>
+    const SUPABASE_URL = "https://zvltgvsjzivuulwuufpm.supabase.co";
+    const SUPABASE_KEY = "sb_publishable_owjjdDH0jMY4IuE9HB9JEQ_24gTSiiF";
+    const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+    let itens = [];
+
+    async function checarSessao() {
+      const { data: { session } } = await sb.auth.getSession();
+      if (session) {
+        document.getElementById("loginBox").style.display = "none";
+        document.getElementById("painel").style.display = "block";
+        carregarItens();
+      }
+    }
+
+    async function fazerLogin() {
+      const email = document.getElementById("email").value;
+      const password = document.getElementById("senha").value;
+      const { error } = await sb.auth.signInWithPassword({ email, password });
+      if (error) {
+        document.getElementById("loginErro").innerText = "E-mail ou senha inválidos.";
+      } else {
+        checarSessao();
+      }
+    }
+
+    async function sair() {
+      await sb.auth.signOut();
+      location.reload();
+    }
+
+    // Comprime a imagem no navegador para ~70KB antes de enviar
+    function comprimirImagem(arquivo) {
+      return new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.readAsDataURL(arquivo);
+        reader.onload = (e) => {
+          const img = new Image();
+          img.src = e.target.result;
+          img.onload = () => {
+            const canvas = document.createElement("canvas");
+            const MAX = 900;
+            let w = img.width, h = img.height;
+            if (w > h && w > MAX) { h *= MAX / w; w = MAX; }
+            else if (h > MAX) { w *= MAX / h; h = MAX; }
+            canvas.width = w; canvas.height = h;
+            canvas.getContext("2d").drawImage(img, 0, 0, w, h);
+            canvas.toBlob((blob) => resolve(blob), "image/jpeg", 0.78);
+          };
+        };
+      });
+    }
+
+    async function subirFotos() {
+      const marca = document.getElementById("marca").value.trim();
+      const modelo = document.getElementById("modelo").value.trim();
+      const preco = parseFloat(document.getElementById("preco").value || "0");
+      let numCodigo = parseInt(document.getElementById("prefixo").value || "1", 10);
+      const arquivos = document.getElementById("fotos").files;
+
+      if (!marca || !modelo || !arquivos.length) {
+        alert("Preencha Marca, Modelo e selecione ao menos 1 foto.");
+        return;
+      }
+
+      const btn = document.getElementById("btnSubir");
+      const status = document.getElementById("statusUpload");
+      btn.disabled = true;
+
+      for (let i = 0; i < arquivos.length; i++) {
+        status.innerText = `Enviando foto ${i + 1} de ${arquivos.length}...`;
+        const blob = await comprimirImagem(arquivos[i]);
+        const path = `${Date.now()}_${i}.jpg`;
+
+        const { error: upErr } = await sb.storage.from("fotos-capinhas").upload(path, blob, { contentType: "image/jpeg" });
+        if (upErr) { alert("Erro ao subir foto: " + upErr.message); continue; }
+
+        const { data: pub } = sb.storage.from("fotos-capinhas").getPublicUrl(path);
+        const codigo = `#${String(numCodigo++).padStart(2, "0")}`;
+
+        await sb.from("capinhas").insert({
+          marca, modelo, codigo, preco,
+          foto_url: pub.publicUrl,
+          foto_path: path
+        });
+      }
+
+      document.getElementById("fotos").value = "";
+      document.getElementById("prefixo").value = String(numCodigo).padStart(2, "0");
+      status.innerText = "Fotos enviadas com sucesso!";
+      btn.disabled = false;
+      carregarItens();
+    }
+
+    async function carregarItens() {
+      const { data } = await sb.from("capinhas").select("*").order("created_at", { ascending: false });
+      itens = data || [];
+      document.getElementById("totalItens").innerText = itens.length;
+      renderizarAdmin();
+    }
+
+    function renderizarAdmin() {
+      const busca = document.getElementById("buscaAdmin").value.toLowerCase();
+      const filtrados = itens.filter(c => `${c.marca} ${c.modelo} ${c.codigo}`.toLowerCase().includes(busca));
+      document.getElementById("listaAdmin").innerHTML = filtrados.map(c => `
+        <div class="card">
+          <img src="${c.foto_url}" loading="lazy" />
+          <div class="card-info">
+            <strong>${c.marca} ${c.modelo}</strong><br/>
+            ${c.codigo} • R$ ${Number(c.preco).toFixed(2).replace('.', ',')}
+            <button class="btn-del" onclick="excluir(${c.id}, '${c.foto_path}')">🗑️ Excluir</button>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    async function excluir(id, path) {
+      if (!confirm("Excluir esta capinha do catálogo?")) return;
+      await sb.storage.from("fotos-capinhas").remove([path]);
+      await sb.from("capinhas").delete().eq("id", id);
+      carregarItens();
+    }
+
+    checarSessao();
+  </script>
+</body>
+</html>
